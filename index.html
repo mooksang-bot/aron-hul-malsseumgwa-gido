@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <!-- 수정할 때는 app-version 숫자를 함께 올려 주세요. 스마트폰에 설치한
          앱이 이 숫자를 보고 최신 화면으로 자동 새로고침합니다. -->
-    <meta name="app-version" content="2026-12-29-4" />
+    <meta name="app-version" content="2026-12-29-5" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -1243,7 +1243,7 @@
               class="prayer-frame"
               id="prayerFrame"
               title="나의 기도 수첩"
-              data-src="https://mooksang-bot.github.io/prayer-notebook/"
+              data-src="https://mooksang-bot.github.io/prayer-notebook/#people"
             ></iframe>
           </div>
         </div>
@@ -1600,24 +1600,106 @@
         var prayer = document.getElementById("prayer");
         var frame = document.getElementById("prayerFrame");
         var loading = document.getElementById("prayerLoading");
+        var watchTimer = null;
+        var seenList = false;
+        var wasComplete = false;
+        var goingHome = false;
 
         frame.addEventListener("load", function () {
           if (!frame.getAttribute("src")) return;
           frame.classList.add("is-loaded");
           loading.hidden = true;
+          applyPrayerView();
         });
+
+        /* 기도 수첩 화면 정리: 「아침 기도」 박스는 지우고, 기도제목
+           리스트만 보이게 하고, 모든 기도제목을 마치면(기도 완료) 홈
+           화면으로 자동 이동합니다. 배포 주소(github.io)에서는 기도
+           수첩과 같은 origin이라 안쪽 화면을 직접 정리할 수 있어요.
+           공간 미리보기처럼 origin이 다르면 #people(기도제목 리스트)로
+           여는 것까지만 적용됩니다. */
+        function prayerDoc() {
+          try {
+            var doc = frame.contentDocument;
+            return doc && doc.getElementById("people-list") ? doc : null;
+          } catch (e) {
+            return null;
+          }
+        }
+
+        function applyPrayerView() {
+          var doc = prayerDoc();
+          if (!doc) return;
+          var morningBox = doc.getElementById("prayer-nav");
+          if (morningBox) morningBox.style.setProperty("display", "none", "important");
+          /* 중보 기도·일주일 기도·기도 현황 같은 다른 메뉴 창이 열려
+             있으면 건드리지 않아요. 아침 기도(#today)로 가려는 경우에만
+             기도제목 리스트(#people)로 돌려 리스트만 보이게 합니다. */
+          if (!doc.querySelector("dialog[open]")) {
+            try {
+              if (frame.contentWindow.location.hash === "#today" ||
+                  frame.contentWindow.location.hash === "") {
+                frame.contentWindow.location.hash = "#people";
+              }
+            } catch (e) {}
+            var today = doc.getElementById("today");
+            if (today) today.hidden = true;
+            var people = doc.getElementById("people");
+            if (people) people.hidden = false;
+          }
+          checkComplete(doc);
+        }
+
+        function checkComplete(doc) {
+          if (goingHome || prayer.hidden) return;
+          var cards = doc.querySelectorAll("#people-list .card");
+          if (!cards.length) return;
+          var prayed = doc.querySelectorAll("#people-list .card.prayed");
+          var complete = prayed.length === cards.length;
+          /* 처음 본 상태가 이미 완료여도 바로 내보내지 않아요. 기도하는
+             중에 마지막 카드까지 마쳤을 때만 홈으로 이동합니다. */
+          if (!seenList) {
+            seenList = true;
+            wasComplete = complete;
+            return;
+          }
+          if (complete && !wasComplete) {
+            goingHome = true;
+            setTimeout(closePrayer, 1800);
+          }
+          wasComplete = complete;
+        }
+
+        function startWatching() {
+          stopWatching();
+          watchTimer = setInterval(applyPrayerView, 600);
+          applyPrayerView();
+        }
+
+        function stopWatching() {
+          if (watchTimer) {
+            clearInterval(watchTimer);
+            watchTimer = null;
+          }
+        }
 
         function openPrayer() {
           prayer.hidden = false;
+          goingHome = false;
+          seenList = false;
+          wasComplete = false;
           // Load the notebook the first time it is opened, inside this
-          // screen — no new window, just like 성경 필사.
+          // screen — no new window, just like 성경 필사. #people이라
+          // 아침 기도 화면이 아니라 기도제목 리스트부터 열립니다.
           if (!frame.getAttribute("src")) {
             frame.setAttribute("src", frame.getAttribute("data-src"));
           }
+          startWatching();
           document.getElementById("prayerClose").focus();
         }
 
         function closePrayer() {
+          stopWatching();
           prayer.hidden = true;
           prayerBtn.focus();
         }
@@ -1626,6 +1708,12 @@
         document.getElementById("prayerClose").addEventListener("click", closePrayer);
         document.addEventListener("keydown", function (event) {
           if (event.key === "Escape" && !prayer.hidden) closePrayer();
+        });
+        window.addEventListener("message", function (event) {
+          if (event.origin !== "https://mooksang-bot.github.io") return;
+          if (event.data && event.data.type === "prayer-complete" && !prayer.hidden) {
+            closePrayer();
+          }
         });
       })();
     </script>
